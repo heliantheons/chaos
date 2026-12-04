@@ -16,6 +16,7 @@ import (
 	"github.com/heliantheon/aegis-go/guard"
 	chaosconfig "github.com/heliantheon/chaos/config"
 	chaos "github.com/heliantheon/chaos/internal"
+	"github.com/heliantheon/chaos/internal/eventbus"
 	"github.com/heliantheon/common/config"
 	commonlog "github.com/heliantheon/common/log"
 	"github.com/heliantheon/common/metric"
@@ -23,6 +24,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "event-bus" {
+		if err := eventbus.RunFromEnv(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	config.LoadChaos()
 	logger, err := commonlog.New(commonlog.Config{
 		Service:     "chaos",

@@ -29,7 +29,7 @@ from = ""
 from-name = "Helios"
 
 [eventing]
-broker-url = "https://events.heliannuuthus.com/v1/events"
+endpoint = "http://event-bus.eventing.svc.cluster.local:8080/v1/events"
 mail-event-type = "com.heliantheon.chaos.mail.delivery.requested.v1"
 mail-event-source = "urn:heliantheon:chaos:mail"
 

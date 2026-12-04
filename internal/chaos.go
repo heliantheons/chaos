@@ -41,9 +41,9 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 	if err := autoMigrate(db); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
-	brokerPublisher, err := chaoseventing.NewPublisher(config.GetEventingBrokerURL())
+	eventPublisher, err := chaoseventing.NewPublisher(config.GetEventingEndpoint())
 	if err != nil {
-		return nil, fmt.Errorf("创建 Knative Broker 发布器失败: %w", err)
+		return nil, fmt.Errorf("创建事件发布器失败: %w", err)
 	}
 	serviceSeed, err := config.GetAegisSecretKeyBytes()
 	if err != nil {
@@ -60,7 +60,7 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 	if err != nil {
 		return nil, fmt.Errorf("创建邮件服务失败: %w", err)
 	}
-	mailPublisher, err := mail.NewPublisher(brokerPublisher, signer, idempotencyStore, mail.PublisherConfig{
+	mailPublisher, err := mail.NewPublisher(eventPublisher, signer, idempotencyStore, mail.PublisherConfig{
 		EventType: config.GetMailEventType(),
 		Source:    config.GetMailEventSource(),
 	}, logger)
