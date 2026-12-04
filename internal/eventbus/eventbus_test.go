@@ -1,9 +1,7 @@
 package eventbus
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	cloudevents "github.com/cloudevents/sdk-go/v2"
 
 	commoneventing "github.com/heliantheon/common/eventing"
 )
@@ -73,7 +73,7 @@ routes:
 	}
 }
 
-func TestGatewayIngestAndHealth(t *testing.T) {
+func TestGatewayIngestStructuredBinaryAndHealth(t *testing.T) {
 	store := &stubStore{healthy: true}
 	gw := NewGateway(store, "ce", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv := httptest.NewServer(gw.Handler())
@@ -92,36 +92,62 @@ func TestGatewayIngestAndHealth(t *testing.T) {
 		t.Fatalf("GET /health status = %d, want 200", resp.StatusCode)
 	}
 
-	ev := commoneventing.NewEvent("com.heliantheon.aegis.challenge.initiated.v1", "ch-1", map[string]any{
+	// Structured mode CloudEvent
+	ev, err := commoneventing.NewEvent("com.heliantheon.aegis.challenge.initiated.v1", "ch-1", map[string]any{
 		"channel": "user@example.com",
 	})
-	ev.Source = "urn:heliantheon:aegis:challenge"
-	body, err := json.Marshal(ev)
 	if err != nil {
-		t.Fatalf("marshal event: %v", err)
+		t.Fatalf("NewEvent() error = %v", err)
 	}
+	ev.SetSource("urn:heliantheon:aegis:challenge")
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/events", bytes.NewReader(body))
+	structuredReq, err := cloudevents.NewHTTPRequestFromEvent(cloudevents.WithEncodingStructured(t.Context()), srv.URL+"/v1/events", ev)
 	if err != nil {
-		t.Fatalf("build request: %v", err)
+		t.Fatalf("NewHTTPRequestFromEvent(structured) error = %v", err)
 	}
-	req.Header.Set("Content-Type", commoneventing.ContentTypeCloudEvents)
-	postResp, err := http.DefaultClient.Do(req)
+	postResp, err := http.DefaultClient.Do(structuredReq)
 	if err != nil {
-		t.Fatalf("POST /v1/events error = %v", err)
+		t.Fatalf("POST structured /v1/events error = %v", err)
 	}
 	postResp.Body.Close()
 	if postResp.StatusCode != http.StatusAccepted {
-		t.Fatalf("POST /v1/events status = %d, want 202", postResp.StatusCode)
+		t.Fatalf("POST structured status = %d, want 202", postResp.StatusCode)
 	}
-	if store.lastSubj != "ce.com.heliantheon.aegis.challenge.initiated.v1" || store.lastMsgID != ev.ID {
-		t.Fatalf("unexpected store publish: subject=%q msgID=%q", store.lastSubj, store.lastMsgID)
+	if store.lastSubj != "ce.com.heliantheon.aegis.challenge.initiated.v1" || store.lastMsgID != ev.ID() {
+		t.Fatalf("unexpected structured store publish: subject=%q msgID=%q", store.lastSubj, store.lastMsgID)
 	}
 
+	// Binary mode CloudEvent
+	binEv, err := commoneventing.NewEvent("com.heliantheon.aegis.challenge.verified.v1", "ch-2", map[string]any{
+		"channel": "user2@example.com",
+	})
+	if err != nil {
+		t.Fatalf("NewEvent(binary) error = %v", err)
+	}
+	binEv.SetSource("urn:heliantheon:aegis:challenge")
+
+	binaryReq, err := cloudevents.NewHTTPRequestFromEvent(cloudevents.WithEncodingBinary(t.Context()), srv.URL+"/v1/events", binEv)
+	if err != nil {
+		t.Fatalf("NewHTTPRequestFromEvent(binary) error = %v", err)
+	}
+	binResp, err := http.DefaultClient.Do(binaryReq)
+	if err != nil {
+		t.Fatalf("POST binary /v1/events error = %v", err)
+	}
+	binResp.Body.Close()
+	if binResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST binary status = %d, want 202", binResp.StatusCode)
+	}
+	if store.lastSubj != "ce.com.heliantheon.aegis.challenge.verified.v1" || store.lastMsgID != binEv.ID() {
+		t.Fatalf("unexpected binary store publish: subject=%q msgID=%q", store.lastSubj, store.lastMsgID)
+	}
+
+	// Invalid CloudEvent
 	badReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/events", strings.NewReader(`{"specversion":"1.0"}`))
 	if err != nil {
 		t.Fatalf("build bad request: %v", err)
 	}
+	badReq.Header.Set("Content-Type", commoneventing.ContentTypeCloudEvents)
 	badResp, err := http.DefaultClient.Do(badReq)
 	if err != nil {
 		t.Fatalf("POST invalid event error = %v", err)
@@ -131,9 +157,10 @@ func TestGatewayIngestAndHealth(t *testing.T) {
 		t.Fatalf("invalid event status = %d, want 400", badResp.StatusCode)
 	}
 
+	// Store failure -> 503
 	store.publishErr = errors.New("nats down")
 	store.healthy = false
-	failReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/events", bytes.NewReader(body))
+	failReq, err := cloudevents.NewHTTPRequestFromEvent(cloudevents.WithEncodingStructured(t.Context()), srv.URL+"/v1/events", ev)
 	if err != nil {
 		t.Fatalf("build fail request: %v", err)
 	}
@@ -149,13 +176,13 @@ func TestGatewayIngestAndHealth(t *testing.T) {
 
 func TestDispatcherDeliverFilterAndBackoff(t *testing.T) {
 	var gotCT string
-	var gotBody []byte
+	var gotEvent *cloudevents.Event
 	subSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCT = r.Header.Get("Content-Type")
 		var err error
-		gotBody, err = io.ReadAll(r.Body)
+		gotEvent, err = cloudevents.NewEventFromHTTPRequest(r)
 		if err != nil {
-			t.Errorf("read body: %v", err)
+			t.Errorf("decode delivered event: %v", err)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -175,22 +202,26 @@ func TestDispatcherDeliverFilterAndBackoff(t *testing.T) {
 		Timeout:        2 * time.Second,
 	}
 
-	raw := []byte(`{"specversion":"1.0","id":"1","type":"com.heliantheon.chaos.mail.delivery.requested.v1","source":"urn:heliantheon:chaos:mail"}`)
-	match, err := ShouldDeliver(route, raw)
-	if err != nil || !match {
-		t.Fatalf("ShouldDeliver() = (%v, %v), want (true, nil)", match, err)
-	}
-	otherRaw := []byte(`{"specversion":"1.0","id":"2","type":"com.heliantheon.chaos.mail.delivery.requested.v1","source":"urn:other"}`)
-	matchOther, err := ShouldDeliver(route, otherRaw)
-	if err != nil || matchOther {
-		t.Fatalf("ShouldDeliver(other) = (%v, %v), want (false, nil)", matchOther, err)
+	ev := cloudevents.NewEvent(cloudevents.VersionV1)
+	ev.SetID("evt-1")
+	ev.SetType("com.heliantheon.chaos.mail.delivery.requested.v1")
+	ev.SetSource("urn:heliantheon:chaos:mail")
+
+	if !ShouldDeliver(route, ev) {
+		t.Fatal("ShouldDeliver() = false, want true")
 	}
 
-	if err := dispatcher.Deliver(t.Context(), route, raw); err != nil {
+	otherEv := ev.Clone()
+	otherEv.SetSource("urn:other")
+	if ShouldDeliver(route, otherEv) {
+		t.Fatal("ShouldDeliver(other) = true, want false")
+	}
+
+	if err := dispatcher.Deliver(t.Context(), route, ev); err != nil {
 		t.Fatalf("Deliver() error = %v", err)
 	}
-	if gotCT != commoneventing.ContentTypeCloudEvents || string(gotBody) != string(raw) {
-		t.Fatalf("unexpected delivery: ct=%q body=%q", gotCT, string(gotBody))
+	if gotCT != commoneventing.ContentTypeCloudEvents || gotEvent == nil || gotEvent.ID() != "evt-1" {
+		t.Fatalf("unexpected delivery: ct=%q event=%v", gotCT, gotEvent)
 	}
 
 	if got := BackoffForAttempt(route, 1); got != 10*time.Second {

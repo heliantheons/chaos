@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
-	commoneventing "github.com/heliantheon/common/eventing"
+	cloudevents "github.com/cloudevents/sdk-go/v2"
 )
 
 const maxEventBodyBytes = 256 * 1024
@@ -20,7 +19,7 @@ type Store interface {
 	Healthy() bool
 }
 
-// Gateway serves CloudEvents v1.0 HTTP ingress and health checks.
+// Gateway serves CloudEvents v1.0 HTTP ingress (both structured and binary modes) and health checks.
 type Gateway struct {
 	store         Store
 	subjectPrefix string
@@ -55,20 +54,14 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxEventBodyBytes)
-	raw, err := io.ReadAll(r.Body)
+	ev, err := cloudevents.NewEventFromHTTPRequest(r)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "event payload exceeds size limit"})
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "failed to read request body"})
-		return
-	}
-
-	var ev commoneventing.Event
-	if err := json.Unmarshal(raw, &ev); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid CloudEvent JSON"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid CloudEvent request"})
 		return
 	}
 	if err := validateCloudEvent(ev); err != nil {
@@ -76,17 +69,23 @@ func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	subject, err := SubjectForType(g.subjectPrefix, ev.Type)
+	subject, err := SubjectForType(g.subjectPrefix, ev.Type())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
 
-	if err := g.store.Publish(r.Context(), subject, strings.TrimSpace(ev.ID), raw); err != nil {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "marshal CloudEvent failed"})
+		return
+	}
+
+	if err := g.store.Publish(r.Context(), subject, strings.TrimSpace(ev.ID()), raw); err != nil {
 		if g.logger != nil {
 			g.logger.ErrorContext(r.Context(), "persist cloud event failed",
-				"event_id", ev.ID,
-				"event_type", ev.Type,
+				"event_id", ev.ID(),
+				"event_type", ev.Type(),
 				"subject", subject,
 				"error", err,
 			)
@@ -97,33 +96,27 @@ func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 
 	if g.logger != nil {
 		g.logger.InfoContext(r.Context(), "cloud event accepted",
-			"event_id", ev.ID,
-			"event_type", ev.Type,
-			"source", ev.Source,
+			"event_id", ev.ID(),
+			"event_type", ev.Type(),
+			"source", ev.Source(),
 			"subject", subject,
 		)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":      true,
-		"id":      ev.ID,
+		"id":      ev.ID(),
 		"subject": subject,
 	})
 }
 
-func validateCloudEvent(ev commoneventing.Event) error {
-	if strings.TrimSpace(ev.SpecVersion) != commoneventing.SpecVersionV1 {
+func validateCloudEvent(ev *cloudevents.Event) error {
+	if ev == nil {
+		return errors.New("event is required")
+	}
+	if ev.SpecVersion() != cloudevents.VersionV1 {
 		return errors.New("specversion must be 1.0")
 	}
-	if strings.TrimSpace(ev.ID) == "" {
-		return errors.New("id is required")
-	}
-	if strings.TrimSpace(ev.Type) == "" {
-		return errors.New("type is required")
-	}
-	if strings.TrimSpace(ev.Source) == "" {
-		return errors.New("source is required")
-	}
-	return nil
+	return ev.Validate()
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

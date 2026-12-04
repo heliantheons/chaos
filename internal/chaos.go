@@ -11,12 +11,12 @@ import (
 	"github.com/heliantheon/aegis-go/guard"
 	"github.com/heliantheon/chaos/config"
 	"github.com/heliantheon/chaos/internal/eventauth"
-	chaoseventing "github.com/heliantheon/chaos/internal/eventing"
 	"github.com/heliantheon/chaos/internal/logquery"
 	"github.com/heliantheon/chaos/internal/mail"
 	"github.com/heliantheon/chaos/internal/models"
 	"github.com/heliantheon/chaos/internal/storage"
 	"github.com/heliantheon/chaos/internal/template"
+	commoneventing "github.com/heliantheon/common/eventing"
 	"github.com/heliantheon/common/metric"
 )
 
@@ -41,7 +41,11 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 	if err := autoMigrate(db); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
-	eventPublisher, err := chaoseventing.NewPublisher(config.GetEventingEndpoint())
+	eventPublisher, err := commoneventing.New(commoneventing.Config{
+		Endpoint: config.GetEventingEndpoint(),
+		Source:   config.GetMailEventSource(),
+		Timeout:  10 * time.Second,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("创建事件发布器失败: %w", err)
 	}

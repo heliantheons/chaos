@@ -1,7 +1,6 @@
 package eventbus
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,10 +13,9 @@ import (
 	"sync"
 	"time"
 
+	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-
-	commoneventing "github.com/heliantheon/common/eventing"
 )
 
 const (
@@ -66,17 +64,11 @@ func NewDispatcher(logger *slog.Logger) (*Dispatcher, error) {
 }
 
 // ShouldDeliver returns true when the CloudEvent matches the route's optional source filter.
-func ShouldDeliver(route RouteConfig, raw []byte) (bool, error) {
+func ShouldDeliver(route RouteConfig, ev cloudevents.Event) bool {
 	if route.Source == "" {
-		return true, nil
+		return true
 	}
-	var header struct {
-		Source string `json:"source"`
-	}
-	if err := json.Unmarshal(raw, &header); err != nil {
-		return false, fmt.Errorf("parse cloud event source: %w", err)
-	}
-	return strings.TrimSpace(header.Source) == route.Source, nil
+	return strings.TrimSpace(ev.Source()) == route.Source
 }
 
 // BackoffForAttempt returns the retry delay for a 1-based delivery attempt number.
@@ -94,16 +86,15 @@ func BackoffForAttempt(route RouteConfig, attempt uint64) time.Duration {
 	return time.Duration(route.BackoffSeconds[idx]) * time.Second
 }
 
-// Deliver posts the raw CloudEvent JSON to route.Target and requires a 2xx response.
-func (d *Dispatcher) Deliver(ctx context.Context, route RouteConfig, raw []byte) error {
+// Deliver posts the CloudEvent in structured mode to route.Target and requires a 2xx response.
+func (d *Dispatcher) Deliver(ctx context.Context, route RouteConfig, ev cloudevents.Event) error {
 	deliverCtx, cancel := context.WithTimeout(ctx, route.Timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(deliverCtx, http.MethodPost, route.Target, bytes.NewReader(raw))
+	req, err := cloudevents.NewHTTPRequestFromEvent(cloudevents.WithEncodingStructured(deliverCtx), route.Target, ev)
 	if err != nil {
 		return fmt.Errorf("build subscriber request: %w", err)
 	}
-	req.Header.Set("Content-Type", commoneventing.ContentTypeCloudEvents)
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
@@ -193,27 +184,27 @@ func runWorkerLoop(ctx context.Context, js jetstream.JetStream, cfg *Config, rou
 
 func handleRouteMessage(ctx context.Context, js jetstream.JetStream, cfg *Config, route RouteConfig, msg jetstream.Msg, dispatcher *Dispatcher, logger *slog.Logger) {
 	raw := msg.Data()
-	match, err := ShouldDeliver(route, raw)
-	if err != nil {
+	var ev cloudevents.Event
+	if err := json.Unmarshal(raw, &ev); err != nil {
 		logger.Warn("dropping malformed cloud event from stream", "route", route.Name, "error", err)
 		if termErr := msg.Term(); termErr != nil {
 			logger.Warn("term malformed message failed", "route", route.Name, "error", termErr)
 		}
 		return
 	}
-	if !match {
+	if !ShouldDeliver(route, ev) {
 		if ackErr := msg.Ack(); ackErr != nil {
 			logger.Warn("ack filtered message failed", "route", route.Name, "error", ackErr)
 		}
 		return
 	}
 
-	deliverErr := dispatcher.Deliver(ctx, route, raw)
+	deliverErr := dispatcher.Deliver(ctx, route, ev)
 	if deliverErr == nil {
 		if ackErr := msg.Ack(); ackErr != nil {
 			logger.Warn("ack delivered message failed", "route", route.Name, "error", ackErr)
 		}
-		logger.Info("cloud event delivered", "route", route.Name, "target", route.Target)
+		logger.Info("cloud event delivered", "route", route.Name, "event_id", ev.ID(), "target", route.Target)
 		return
 	}
 
