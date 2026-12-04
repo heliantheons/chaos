@@ -26,12 +26,15 @@ func Validate() error {
 		"db.url", "aegis.audience", "aegis.issuer", "aegis.secret-key",
 		"smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from",
 		"r2.account-id", "r2.access-key-id", "r2.access-key-secret", "r2.bucket", "r2.domain",
-		"eventing.broker-url", "eventing.mail-event-type", "eventing.mail-event-source",
+		"eventing.mail-event-type", "eventing.mail-event-source",
 		"loki.url", "loki.namespace",
 	} {
 		if strings.TrimSpace(Cfg().GetString(key)) == "" {
 			errs = append(errs, fmt.Errorf("必需配置 %s 未设置", key))
 		}
+	}
+	if strings.TrimSpace(GetEventingEndpoint()) == "" {
+		errs = append(errs, fmt.Errorf("必需配置 eventing.endpoint 未设置"))
 	}
 	if _, err := GetAegisSecretKeyBytes(); err != nil {
 		errs = append(errs, err)
@@ -111,8 +114,13 @@ func GetSMTPFromName() string {
 	return name
 }
 
-// GetEventingBrokerURL returns the fixed Knative Broker ingress URL.
-func GetEventingBrokerURL() string { return Cfg().GetString("eventing.broker-url") }
+// GetEventingEndpoint returns the eventing HTTP endpoint (falls back to legacy eventing.broker-url).
+func GetEventingEndpoint() string {
+	if ep := strings.TrimSpace(Cfg().GetString("eventing.endpoint")); ep != "" {
+		return ep
+	}
+	return strings.TrimSpace(Cfg().GetString("eventing.broker-url"))
+}
 
 // GetMailEventType returns the CloudEvent type selected by the Knative Trigger.
 func GetMailEventType() string { return Cfg().GetString("eventing.mail-event-type") }
