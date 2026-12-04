@@ -82,7 +82,7 @@ func LoadConfig(path string) (*Config, error) {
 		return DefaultConfig(), nil
 	}
 	cleanPath := filepath.Clean(trimmed)
-	// #nosec G304 -- config path comes from trusted operator environment configuration
+	// #nosec G304,G703 -- config path comes from trusted operator environment configuration
 	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return nil, fmt.Errorf("eventbus: read config %s: %w", cleanPath, err)
@@ -129,56 +129,59 @@ func SubjectForType(prefix, eventType string) (string, error) {
 }
 
 func (c *Config) applyDefaults() {
-	if strings.TrimSpace(c.Stream.Name) == "" {
-		c.Stream.Name = defaultStreamName
-	}
-	if strings.TrimSpace(c.Stream.SubjectPrefix) == "" {
-		c.Stream.SubjectPrefix = defaultStreamPrefix
-	}
-	if c.Stream.MaxAge <= 0 {
-		c.Stream.MaxAge = defaultStreamMaxAge
-	}
-	if c.Stream.MaxBytes <= 0 {
-		c.Stream.MaxBytes = defaultStreamMaxBytes
-	}
-	if c.Stream.DupeWindow <= 0 {
-		c.Stream.DupeWindow = defaultDupeWindow
-	}
-
-	if strings.TrimSpace(c.DLQ.Name) == "" {
-		c.DLQ.Name = defaultDLQName
-	}
-	if strings.TrimSpace(c.DLQ.SubjectPrefix) == "" {
-		c.DLQ.SubjectPrefix = defaultDLQPrefix
-	}
-	if c.DLQ.MaxAge <= 0 {
-		c.DLQ.MaxAge = defaultDLQMaxAge
-	}
-	if c.DLQ.MaxBytes <= 0 {
-		c.DLQ.MaxBytes = defaultDLQMaxBytes
-	}
-	if c.DLQ.DupeWindow <= 0 {
-		c.DLQ.DupeWindow = defaultDupeWindow
-	}
-
+	applyStreamDefaults(&c.Stream, StreamConfig{
+		Name:          defaultStreamName,
+		SubjectPrefix: defaultStreamPrefix,
+		MaxAge:        defaultStreamMaxAge,
+		MaxBytes:      defaultStreamMaxBytes,
+		DupeWindow:    defaultDupeWindow,
+	})
+	applyStreamDefaults(&c.DLQ, StreamConfig{
+		Name:          defaultDLQName,
+		SubjectPrefix: defaultDLQPrefix,
+		MaxAge:        defaultDLQMaxAge,
+		MaxBytes:      defaultDLQMaxBytes,
+		DupeWindow:    defaultDupeWindow,
+	})
 	for i := range c.Routes {
-		r := &c.Routes[i]
-		r.Name = strings.TrimSpace(r.Name)
-		r.EventType = strings.TrimSpace(r.EventType)
-		r.Source = strings.TrimSpace(r.Source)
-		r.Target = strings.TrimSpace(r.Target)
-		if r.Concurrency <= 0 {
-			r.Concurrency = defaultRouteConcurrency
-		}
-		if r.MaxDeliver <= 0 {
-			r.MaxDeliver = defaultRouteMaxDeliver
-		}
-		if len(r.BackoffSeconds) == 0 {
-			r.BackoffSeconds = append([]int(nil), defaultBackoffSecs...)
-		}
-		if r.Timeout <= 0 {
-			r.Timeout = defaultRouteTimeout
-		}
+		applyRouteDefaults(&c.Routes[i])
+	}
+}
+
+func applyStreamDefaults(s *StreamConfig, def StreamConfig) {
+	if strings.TrimSpace(s.Name) == "" {
+		s.Name = def.Name
+	}
+	if strings.TrimSpace(s.SubjectPrefix) == "" {
+		s.SubjectPrefix = def.SubjectPrefix
+	}
+	if s.MaxAge <= 0 {
+		s.MaxAge = def.MaxAge
+	}
+	if s.MaxBytes <= 0 {
+		s.MaxBytes = def.MaxBytes
+	}
+	if s.DupeWindow <= 0 {
+		s.DupeWindow = def.DupeWindow
+	}
+}
+
+func applyRouteDefaults(r *RouteConfig) {
+	r.Name = strings.TrimSpace(r.Name)
+	r.EventType = strings.TrimSpace(r.EventType)
+	r.Source = strings.TrimSpace(r.Source)
+	r.Target = strings.TrimSpace(r.Target)
+	if r.Concurrency <= 0 {
+		r.Concurrency = defaultRouteConcurrency
+	}
+	if r.MaxDeliver <= 0 {
+		r.MaxDeliver = defaultRouteMaxDeliver
+	}
+	if len(r.BackoffSeconds) == 0 {
+		r.BackoffSeconds = append([]int(nil), defaultBackoffSecs...)
+	}
+	if r.Timeout <= 0 {
+		r.Timeout = defaultRouteTimeout
 	}
 }
 
