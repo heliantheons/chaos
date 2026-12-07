@@ -39,6 +39,9 @@ func Validate() error {
 	if _, err := GetAegisSecretKeyBytes(); err != nil {
 		errs = append(errs, err)
 	}
+	if _, err := GetEventingClientSecretKeyBytes(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -127,6 +130,58 @@ func GetMailEventType() string { return Cfg().GetString("eventing.mail-event-typ
 
 // GetMailEventSource returns the trusted CloudEvent source for Chaos mail events.
 func GetMailEventSource() string { return Cfg().GetString("eventing.mail-event-source") }
+
+// GetEventingAegisEndpoint returns the Aegis API endpoint used to obtain SATs for Keryx.
+func GetEventingAegisEndpoint() string {
+	if ep := strings.TrimRight(strings.TrimSpace(Cfg().GetString("eventing.aegis-endpoint")), "/"); ep != "" {
+		return ep
+	}
+	return GetAegisIssuer()
+}
+
+// GetEventingAudience returns the target audience for Keryx SAT requests.
+func GetEventingAudience() string {
+	if aud := strings.TrimSpace(Cfg().GetString("eventing.audience")); aud != "" {
+		return aud
+	}
+	return "keryx"
+}
+
+// GetEventingClientID returns the Hermes application client_id used to authenticate to Aegis.
+func GetEventingClientID() string {
+	if id := strings.TrimSpace(Cfg().GetString("eventing.client-id")); id != "" {
+		return id
+	}
+	return "chaos"
+}
+
+// GetEventingScope returns the SAT scope requested for publishing events.
+func GetEventingScope() string {
+	if scope := strings.TrimSpace(Cfg().GetString("eventing.scope")); scope != "" {
+		return scope
+	}
+	return "events:publish"
+}
+
+// GetEventingClientSecretKeyBytes decodes the optional 48-byte Hermes application seed for Chaos.
+// Returns nil, nil when eventing.client-secret-key is unset.
+func GetEventingClientSecretKeyBytes() ([]byte, error) {
+	secret := strings.TrimSpace(Cfg().GetString("eventing.client-secret-key"))
+	if secret == "" {
+		return nil, nil
+	}
+	seed, err := base64.RawURLEncoding.DecodeString(secret)
+	if err != nil {
+		seed, err = base64.StdEncoding.DecodeString(secret)
+		if err != nil {
+			return nil, fmt.Errorf("解码 chaos eventing.client-secret-key 失败: %w", err)
+		}
+	}
+	if len(seed) != 48 {
+		return nil, fmt.Errorf("chaos eventing.client-secret-key 长度错误: 期望 48 字节 seed, 实际 %d 字节", len(seed))
+	}
+	return seed, nil
+}
 
 // GetLokiURL returns the cluster-internal Loki gateway used by the controlled
 // Chaos log-query proxy. It is never exposed to browser clients.
