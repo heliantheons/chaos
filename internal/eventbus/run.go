@@ -15,7 +15,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	commonlog "github.com/heliantheon/common/log"
+	commonlog "github.com/heliantheons/common/log"
 )
 
 const (

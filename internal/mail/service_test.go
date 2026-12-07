@@ -8,7 +8,7 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	"github.com/heliantheon/chaos/internal/eventauth"
+	"github.com/heliantheons/chaos/internal/eventauth"
 )
 
 func TestHandleEventAcknowledgesValidExpiredDelivery(t *testing.T) {

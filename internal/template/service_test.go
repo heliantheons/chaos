@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/heliantheon/chaos/internal/models"
+	"github.com/heliantheons/chaos/internal/models"
 )
 
 func TestRenderRequiresEveryReferencedVariable(t *testing.T) {

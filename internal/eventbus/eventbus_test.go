@@ -15,7 +15,7 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	commoneventing "github.com/heliantheon/common/eventing"
+	commoneventing "github.com/heliantheons/common/eventing"
 )
 
 type stubStore struct {

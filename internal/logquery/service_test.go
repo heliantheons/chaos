@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/heliantheon/common/metric"
+	"github.com/heliantheons/common/metric"
 )
 
 func TestQueryBuildsControlledLogQLAndNormalizesRecords(t *testing.T) {

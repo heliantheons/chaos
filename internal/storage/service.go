@@ -16,7 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 
-	chaosconfig "github.com/heliantheon/chaos/config"
+	chaosconfig "github.com/heliantheons/chaos/config"
 )
 
 // Service 存储服务
