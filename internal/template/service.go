@@ -12,7 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/heliantheon/chaos/internal/models"
+	"github.com/heliantheons/chaos/internal/models"
 )
 
 var (

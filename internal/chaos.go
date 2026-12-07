@@ -8,16 +8,16 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/heliantheon/aegis-go/guard"
-	"github.com/heliantheon/chaos/config"
-	"github.com/heliantheon/chaos/internal/eventauth"
-	"github.com/heliantheon/chaos/internal/logquery"
-	"github.com/heliantheon/chaos/internal/mail"
-	"github.com/heliantheon/chaos/internal/models"
-	"github.com/heliantheon/chaos/internal/storage"
-	"github.com/heliantheon/chaos/internal/template"
-	commoneventing "github.com/heliantheon/common/eventing"
-	"github.com/heliantheon/common/metric"
+	"github.com/heliantheons/aegis-go/guard"
+	"github.com/heliantheons/chaos/config"
+	"github.com/heliantheons/chaos/internal/eventauth"
+	"github.com/heliantheons/chaos/internal/logquery"
+	"github.com/heliantheons/chaos/internal/mail"
+	"github.com/heliantheons/chaos/internal/models"
+	"github.com/heliantheons/chaos/internal/storage"
+	"github.com/heliantheons/chaos/internal/template"
+	commoneventing "github.com/heliantheons/common/eventing"
+	"github.com/heliantheons/common/metric"
 )
 
 // Chaos 模块实例

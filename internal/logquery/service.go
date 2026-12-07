@@ -15,7 +15,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/heliantheon/common/metric"
+	"github.com/heliantheons/common/metric"
 )
 
 const (

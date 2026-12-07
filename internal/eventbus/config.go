@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	commoneventing "github.com/heliantheon/common/eventing"
+	commoneventing "github.com/heliantheons/common/eventing"
 )
 
 const (

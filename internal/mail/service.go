@@ -9,10 +9,10 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	"github.com/heliantheon/chaos/config"
-	"github.com/heliantheon/chaos/internal/eventauth"
-	"github.com/heliantheon/chaos/internal/template"
-	pkgmail "github.com/heliantheon/common/mail"
+	"github.com/heliantheons/chaos/config"
+	"github.com/heliantheons/chaos/internal/eventauth"
+	"github.com/heliantheons/chaos/internal/template"
+	pkgmail "github.com/heliantheons/common/mail"
 )
 
 // Service verifies private mail events and performs SMTP delivery.

@@ -13,14 +13,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/heliantheon/aegis-go/guard"
-	chaosconfig "github.com/heliantheon/chaos/config"
-	chaos "github.com/heliantheon/chaos/internal"
-	"github.com/heliantheon/chaos/internal/eventbus"
-	"github.com/heliantheon/common/config"
-	commonlog "github.com/heliantheon/common/log"
-	"github.com/heliantheon/common/metric"
-	"github.com/heliantheon/common/observability"
+	"github.com/heliantheons/aegis-go/guard"
+	chaosconfig "github.com/heliantheons/chaos/config"
+	chaos "github.com/heliantheons/chaos/internal"
+	"github.com/heliantheons/chaos/internal/eventbus"
+	"github.com/heliantheons/common/config"
+	commonlog "github.com/heliantheons/common/log"
+	"github.com/heliantheons/common/metric"
+	"github.com/heliantheons/common/observability"
 )
 
 func main() {

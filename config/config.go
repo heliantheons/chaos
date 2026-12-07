@@ -9,9 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
-	baseconfig "github.com/heliantheon/common/config"
-	pkgdb "github.com/heliantheon/common/database"
-	commonlog "github.com/heliantheon/common/log"
+	baseconfig "github.com/heliantheons/common/config"
+	pkgdb "github.com/heliantheons/common/database"
+	commonlog "github.com/heliantheons/common/log"
 )
 
 // Cfg 返回 Chaos 配置单例

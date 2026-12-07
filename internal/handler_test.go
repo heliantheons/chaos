@@ -10,10 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/heliantheon/aegis-go/guard"
-	tokendef "github.com/heliantheon/aegis-go/utilities/token"
-	"github.com/heliantheon/chaos/internal/mail"
-	mailtemplate "github.com/heliantheon/chaos/internal/template"
+	"github.com/heliantheons/aegis-go/guard"
+	tokendef "github.com/heliantheons/aegis-go/utilities/token"
+	"github.com/heliantheons/chaos/internal/mail"
+	mailtemplate "github.com/heliantheons/chaos/internal/template"
 )
 
 type stubMailEnqueuer struct {
