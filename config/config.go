@@ -155,14 +155,6 @@ func GetEventingClientID() string {
 	return "chaos"
 }
 
-// GetEventingScope returns the SAT scope requested for publishing events.
-func GetEventingScope() string {
-	if scope := strings.TrimSpace(Cfg().GetString("eventing.scope")); scope != "" {
-		return scope
-	}
-	return "events:publish"
-}
-
 // GetEventingClientSecretKeyBytes decodes the optional 48-byte Hermes application seed for Chaos.
 // Returns nil, nil when eventing.client-secret-key is unset.
 func GetEventingClientSecretKeyBytes() ([]byte, error) {
