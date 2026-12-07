@@ -117,7 +117,6 @@ func buildEventPublisher(logger *slog.Logger) (commoneventing.Publisher, error) 
 		aegisEndpoint := config.GetEventingAegisEndpoint()
 		clientID := config.GetEventingClientID()
 		audience := config.GetEventingAudience()
-		scope := config.GetEventingScope()
 		seedCopy := bytes.Clone(appSeed)
 		tm := aegisapp.NewTokenManager(aegisEndpoint, aegiskey.SingleOf(func(_ context.Context, id string) ([]byte, error) {
 			if id != clientID {
@@ -126,7 +125,7 @@ func buildEventPublisher(logger *slog.Logger) (commoneventing.Publisher, error) 
 			return bytes.Clone(seedCopy), nil
 		}))
 		opts = append(opts, commoneventing.WithTokenProvider(func(ctx context.Context) (string, error) {
-			return tm.GetToken(ctx, clientID, audience, scope)
+			return tm.GetToken(ctx, clientID, audience)
 		}))
 		logger.Info("事件发布器 SAT 认证已启用", "aegis_endpoint", aegisEndpoint, "client_id", clientID, "audience", audience)
 	}
