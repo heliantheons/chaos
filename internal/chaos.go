@@ -1,6 +1,7 @@
 package chaos
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -8,7 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
+	aegisapp "github.com/heliantheons/aegis-go/application"
 	"github.com/heliantheons/aegis-go/guard"
+	aegiskey "github.com/heliantheons/aegis-go/utilities/key"
 	"github.com/heliantheons/chaos/config"
 	"github.com/heliantheons/chaos/internal/eventauth"
 	"github.com/heliantheons/chaos/internal/logquery"
@@ -41,11 +44,7 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 	if err := autoMigrate(db); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
-	eventPublisher, err := commoneventing.New(commoneventing.Config{
-		Endpoint: config.GetEventingEndpoint(),
-		Source:   config.GetMailEventSource(),
-		Timeout:  10 * time.Second,
-	})
+	eventPublisher, err := buildEventPublisher(logger)
 	if err != nil {
 		return nil, fmt.Errorf("创建事件发布器失败: %w", err)
 	}
@@ -106,6 +105,36 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 		storageService:  storageSvc,
 		logService:      logSvc,
 	}, nil
+}
+
+func buildEventPublisher(logger *slog.Logger) (commoneventing.Publisher, error) {
+	var opts []commoneventing.Option
+	appSeed, err := config.GetEventingClientSecretKeyBytes()
+	if err != nil {
+		return nil, err
+	}
+	if len(appSeed) > 0 {
+		aegisEndpoint := config.GetEventingAegisEndpoint()
+		clientID := config.GetEventingClientID()
+		audience := config.GetEventingAudience()
+		scope := config.GetEventingScope()
+		seedCopy := bytes.Clone(appSeed)
+		tm := aegisapp.NewTokenManager(aegisEndpoint, aegiskey.SingleOf(func(_ context.Context, id string) ([]byte, error) {
+			if id != clientID {
+				return nil, fmt.Errorf("%w: client %s", aegiskey.ErrNotFound, id)
+			}
+			return bytes.Clone(seedCopy), nil
+		}))
+		opts = append(opts, commoneventing.WithTokenProvider(func(ctx context.Context) (string, error) {
+			return tm.GetToken(ctx, clientID, audience, scope)
+		}))
+		logger.Info("事件发布器 SAT 认证已启用", "aegis_endpoint", aegisEndpoint, "client_id", clientID, "audience", audience)
+	}
+	return commoneventing.New(commoneventing.Config{
+		Endpoint: config.GetEventingEndpoint(),
+		Source:   config.GetMailEventSource(),
+		Timeout:  10 * time.Second,
+	}, opts...)
 }
 
 func verifyOptionalDependency(ctx context.Context, name string, verify func(context.Context) error, loggers ...*slog.Logger) bool {
