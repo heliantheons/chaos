@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/ecdh"
+	"crypto/hpke"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -154,14 +156,14 @@ func GetEventingVerifyKeys() (*cryptoutil.Ed25519Verifier, error) {
 	return verifier, nil
 }
 
-// GetEventingSealPrivateKeys 解析用于解封邮箱验证码载荷的 X25519 私钥集合（格式 kid1:priv1,kid2:priv2）。
+// GetEventingSealPrivateKeys 解析用于解封邮箱验证码信封的 HPKE X25519 私钥集合（格式 kid1:priv1,kid2:priv2）。
 // 对应 config key: eventing.seal-private-keys / 环境变量: CHAOS_EVENTING_SEAL_PRIVATE_KEYS。
-func GetEventingSealPrivateKeys() (*cryptoutil.X25519Opener, error) {
+func GetEventingSealPrivateKeys() (*cryptoutil.HPKEOpener, error) {
 	spec := strings.TrimSpace(Cfg().GetString("eventing.seal-private-keys"))
 	if spec == "" {
 		return nil, errors.New("必需配置 eventing.seal-private-keys 未设置")
 	}
-	opener, err := cryptoutil.NewX25519OpenerFromSpec(spec)
+	opener, err := cryptoutil.NewHPKEOpenerFromSpec(hpke.DHKEM(ecdh.X25519()), spec)
 	if err != nil {
 		return nil, fmt.Errorf("解析 eventing.seal-private-keys 失败: %w", err)
 	}
