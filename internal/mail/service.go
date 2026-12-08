@@ -22,15 +22,15 @@ import (
 var ErrPermanentEvent = errors.New("mail: permanent event error")
 
 type challengeInitiatedData struct {
-	ChallengeID   string                `json:"challenge_id"`
-	ClientID      string                `json:"client_id"`
-	Audience      string                `json:"audience"`
-	Type          string                `json:"type,omitempty"`
-	ChannelType   string                `json:"channel_type"`
-	Channel       string                `json:"channel"`
-	ExpiresAt     *time.Time            `json:"expires_at,omitempty"`
-	OccurredAt    time.Time             `json:"occurred_at"`
-	SealedPayload *cryptoutil.SealedBox `json:"sealed_payload,omitempty"`
+	ChallengeID   string               `json:"challenge_id"`
+	ClientID      string               `json:"client_id"`
+	Audience      string               `json:"audience"`
+	Type          string               `json:"type,omitempty"`
+	ChannelType   string               `json:"channel_type"`
+	Channel       string               `json:"channel"`
+	ExpiresAt     *time.Time           `json:"expires_at,omitempty"`
+	OccurredAt    time.Time            `json:"occurred_at"`
+	SealedPayload *cryptoutil.Envelope `json:"sealed_payload,omitempty"`
 }
 
 type sealedOTPDelivery struct {

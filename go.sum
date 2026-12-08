@@ -122,8 +122,8 @@ github.com/heliantheons/aegis-go/service v0.0.4 h1:AgLqp9i9PFVw0VurFYr28plI+++fG
 github.com/heliantheons/aegis-go/service v0.0.4/go.mod h1:fURElPSQszC5BPx5L/FEmdNXnFCYvQ76oZyCQPAPvH8=
 github.com/heliantheons/aegis-go/utilities v0.0.4 h1:fY+G8L6X7ByM6X6W5R9WPRBAoCUkDfOdEU8YBJh6Il8=
 github.com/heliantheons/aegis-go/utilities v0.0.4/go.mod h1:8a5JROm/8c7u0HNNR6KMVaP1LPMwhkg6j8hXfltqfqY=
-github.com/heliantheons/common v0.0.7 h1:l6IVUEr7xKtYtDCHmjoSJ2c/Q3/TkCHWPz1UFsxG/78=
-github.com/heliantheons/common v0.0.7/go.mod h1:PuOFsZFy2EB6hdbz7zu6mMncXU9h7YURGOEKuohwgTM=
+github.com/heliantheons/common v0.0.8 h1:xv26p57e1Z2brvDkql35FrjbqmlvfSf8HkDhL/TsekI=
+github.com/heliantheons/common v0.0.8/go.mod h1:PuOFsZFy2EB6hdbz7zu6mMncXU9h7YURGOEKuohwgTM=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 h1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=

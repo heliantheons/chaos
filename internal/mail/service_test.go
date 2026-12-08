@@ -2,6 +2,8 @@ package mail
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/hpke"
 	"errors"
 	"log/slog"
 	"testing"
@@ -68,17 +70,22 @@ func (m *memIdempotencyStore) MarkDelivered(_ context.Context, eventID string) e
 func (*memIdempotencyStore) MarkRetryable(context.Context, string) error { return nil }
 
 func TestHandleEventUnsealsDeliversAndDeduplicates(t *testing.T) {
-	pub, priv, err := cryptoutil.GenerateX25519KeyPair()
+	kem := hpke.DHKEM(ecdh.X25519())
+	pub, priv, err := cryptoutil.GenerateHPKEKeyPair(kem)
 	if err != nil {
-		t.Fatalf("GenerateX25519KeyPair() error = %v", err)
+		t.Fatalf("GenerateHPKEKeyPair() error = %v", err)
 	}
-	sealer, err := cryptoutil.NewX25519Sealer("mail-2026-01", pub)
+	privRaw, err := priv.Bytes()
 	if err != nil {
-		t.Fatalf("NewX25519Sealer() error = %v", err)
+		t.Fatalf("priv.Bytes() error = %v", err)
 	}
-	opener, err := cryptoutil.NewX25519OpenerFromSpec("mail-2026-01:" + cryptoutil.EncodeKey(priv.Bytes()))
+	sealer, err := cryptoutil.NewHPKESealer("mail-2026-01", pub)
 	if err != nil {
-		t.Fatalf("NewX25519OpenerFromSpec() error = %v", err)
+		t.Fatalf("NewHPKESealer() error = %v", err)
+	}
+	opener, err := cryptoutil.NewHPKEOpenerFromSpec(kem, "mail-2026-01:"+cryptoutil.EncodeKey(privRaw))
+	if err != nil {
+		t.Fatalf("NewHPKEOpenerFromSpec() error = %v", err)
 	}
 
 	ev, err := commoneventing.NewEvent("com.heliantheons.challenge.email-code.initiated", "ch-99", nil)
