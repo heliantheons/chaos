@@ -144,7 +144,9 @@ func (h *Handler) StreamLogs(c *gin.Context) {
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		h.logger.WarnContext(c.Request.Context(), "log stream interrupted", "error", err)
-		_ = write("error", []byte(`{"error":"日志流已中断"}`))
+		if writeErr := write("error", []byte(`{"error":"日志流已中断"}`)); writeErr != nil {
+			h.logger.DebugContext(c.Request.Context(), "write log stream error event failed", "error", writeErr)
+		}
 	}
 }
 

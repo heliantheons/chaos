@@ -38,7 +38,10 @@ type stubTemplateRenderer struct {
 func (r *stubTemplateRenderer) Render(_ context.Context, templateID string, data map[string]any) (string, string, error) {
 	r.lastTemplateID = templateID
 	r.lastData = data
-	code, _ := data["code"].(string)
+	code, ok := data["code"].(string)
+	if !ok {
+		return "", "", errors.New("missing code")
+	}
 	return "验证码", "<p>" + code + "</p>", nil
 }
 
