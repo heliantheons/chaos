@@ -1,7 +1,6 @@
 package chaos
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -9,17 +8,13 @@ import (
 
 	"gorm.io/gorm"
 
-	aegisapp "github.com/heliantheons/aegis-go/application"
 	"github.com/heliantheons/aegis-go/guard"
-	aegiskey "github.com/heliantheons/aegis-go/utilities/key"
 	"github.com/heliantheons/chaos/config"
-	"github.com/heliantheons/chaos/internal/eventauth"
 	"github.com/heliantheons/chaos/internal/logquery"
 	"github.com/heliantheons/chaos/internal/mail"
 	"github.com/heliantheons/chaos/internal/models"
 	"github.com/heliantheons/chaos/internal/storage"
 	"github.com/heliantheons/chaos/internal/template"
-	commoneventing "github.com/heliantheons/common/eventing"
 	"github.com/heliantheons/common/metric"
 )
 
@@ -44,33 +39,30 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 	if err := autoMigrate(db); err != nil {
 		return nil, fmt.Errorf("数据库迁移失败: %w", err)
 	}
-	eventPublisher, err := buildEventPublisher(logger)
+	eventVerifier, err := config.GetEventingVerifyKeys()
 	if err != nil {
-		return nil, fmt.Errorf("创建事件发布器失败: %w", err)
+		return nil, fmt.Errorf("加载 Keryx 验签公钥失败: %w", err)
 	}
-	serviceSeed, err := config.GetAegisSecretKeyBytes()
+	sealOpener, err := config.GetEventingSealPrivateKeys()
 	if err != nil {
-		return nil, fmt.Errorf("加载事件签名密钥失败: %w", err)
+		return nil, fmt.Errorf("加载事件解封私钥失败: %w", err)
 	}
-	signer, err := eventauth.NewSigner(serviceSeed)
-	if err != nil {
-		return nil, fmt.Errorf("创建事件签名器失败: %w", err)
-	}
+
 	templateSvc := template.NewService(db, logger)
 	idempotencyStore := mail.NewGORMIdempotencyStore(db)
 
-	mailSvc, err := mail.NewService(templateSvc, signer, config.GetMailEventType(), config.GetMailEventSource(), logger)
+	mailSvc, err := mail.NewService(
+		templateSvc,
+		sealOpener,
+		idempotencyStore,
+		config.GetMailEventType(),
+		config.GetMailEventSource(),
+		logger,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("创建邮件服务失败: %w", err)
 	}
-	mailPublisher, err := mail.NewPublisher(eventPublisher, signer, idempotencyStore, mail.PublisherConfig{
-		EventType: config.GetMailEventType(),
-		Source:    config.GetMailEventSource(),
-	}, logger)
-	if err != nil {
-		mailSvc.Close()
-		return nil, fmt.Errorf("创建邮件事件发布器失败: %w", err)
-	}
+
 	mailVerifyCtx, mailVerifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	verifyOptionalDependency(mailVerifyCtx, "mail", mailSvc.Verify, logger)
 	mailVerifyCancel()
@@ -96,7 +88,7 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 		mailSvc.Close()
 		return nil, fmt.Errorf("创建鉴权中间件失败: %w", err)
 	}
-	handler := NewHandler(g, aud, mailPublisher, mailSvc, templateSvc, storageSvc, logSvc, logger)
+	handler := NewHandler(g, aud, eventVerifier, mailSvc, templateSvc, storageSvc, logSvc, logger)
 
 	return &Chaos{
 		handler:         handler,
@@ -105,35 +97,6 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 		storageService:  storageSvc,
 		logService:      logSvc,
 	}, nil
-}
-
-func buildEventPublisher(logger *slog.Logger) (commoneventing.Publisher, error) {
-	var opts []commoneventing.Option
-	appSeed, err := config.GetEventingClientSecretKeyBytes()
-	if err != nil {
-		return nil, err
-	}
-	if len(appSeed) > 0 {
-		aegisEndpoint := config.GetEventingAegisEndpoint()
-		clientID := config.GetEventingClientID()
-		audience := config.GetEventingAudience()
-		seedCopy := bytes.Clone(appSeed)
-		tm := aegisapp.NewTokenManager(aegisEndpoint, aegiskey.SingleOf(func(_ context.Context, id string) ([]byte, error) {
-			if id != clientID {
-				return nil, fmt.Errorf("%w: client %s", aegiskey.ErrNotFound, id)
-			}
-			return bytes.Clone(seedCopy), nil
-		}))
-		opts = append(opts, commoneventing.WithTokenProvider(func(ctx context.Context) (string, error) {
-			return tm.GetToken(ctx, clientID, audience)
-		}))
-		logger.Info("事件发布器 SAT 认证已启用", "aegis_endpoint", aegisEndpoint, "client_id", clientID, "audience", audience)
-	}
-	return commoneventing.New(commoneventing.Config{
-		Endpoint: config.GetEventingEndpoint(),
-		Source:   config.GetMailEventSource(),
-		Timeout:  10 * time.Second,
-	}, opts...)
 }
 
 func verifyOptionalDependency(ctx context.Context, name string, verify func(context.Context) error, loggers ...*slog.Logger) bool {

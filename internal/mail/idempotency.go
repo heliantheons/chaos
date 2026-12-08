@@ -6,9 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -19,41 +17,40 @@ const (
 	idempotencyLease = time.Minute
 	statusPending    = "pending"
 	statusRetryable  = "retryable"
-	statusAccepted   = "accepted"
+	statusDelivered  = "accepted"
 )
 
 var (
-	ErrIdempotencyConflict   = errors.New("idempotency key reused with a different request")
-	ErrIdempotencyInProgress = errors.New("idempotent request is already in progress")
+	// ErrDeliveryInProgress 同一事件的投递正在另一 worker 中执行
+	ErrDeliveryInProgress = errors.New("mail delivery is already in progress")
 )
 
 type deliveryClaim struct {
-	DeliveryID string
-	EventTime  time.Time
-	ExpiresAt  time.Time
-	Replay     bool
+	AlreadyDelivered bool
 }
 
 type idempotencyStore interface {
-	Claim(context.Context, string, string, string, time.Time, time.Time) (deliveryClaim, error)
-	MarkAccepted(context.Context, string, string) error
-	MarkRetryable(context.Context, string, string) error
+	Claim(ctx context.Context, eventID, challengeID string, eventTime, expiresAt time.Time) (deliveryClaim, error)
+	MarkDelivered(ctx context.Context, eventID string) error
+	MarkRetryable(ctx context.Context, eventID string) error
 }
 
+// GORMIdempotencyStore 基于 PostgreSQL t_mail_delivery_request 的消费幂等租约存储。
 type GORMIdempotencyStore struct {
 	db  *gorm.DB
 	now func() time.Time
 }
 
+// NewGORMIdempotencyStore 创建基于 GORM 的消费幂等存储。
 func NewGORMIdempotencyStore(db *gorm.DB) *GORMIdempotencyStore {
 	return &GORMIdempotencyStore{db: db, now: time.Now}
 }
 
+// Claim 原子抢占事件投递权：若已投递返回 AlreadyDelivered=true；若正由其他 worker 执行返回 ErrDeliveryInProgress。
 func (s *GORMIdempotencyStore) Claim(
 	ctx context.Context,
-	keyHash string,
-	requestHash string,
-	deliveryID string,
+	eventID string,
+	challengeID string,
 	eventTime time.Time,
 	expiresAt time.Time,
 ) (deliveryClaim, error) {
@@ -61,17 +58,19 @@ func (s *GORMIdempotencyStore) Claim(
 		return deliveryClaim{}, errors.New("mail idempotency store is unavailable")
 	}
 	now := s.now().UTC()
+	keyHash := hashKey(eventID)
+	reqHash := hashKey(challengeID)
 	record := models.MailDeliveryRequest{
 		IdempotencyKeyHash: keyHash,
-		RequestHash:        requestHash,
-		DeliveryID:         deliveryID,
+		RequestHash:        reqHash,
+		DeliveryID:         truncateID(eventID, 36),
 		Status:             statusPending,
 		EventTime:          eventTime.UTC(),
 		ExpiresAt:          expiresAt.UTC(),
 		LeaseUntil:         now.Add(idempotencyLease),
 	}
 	if err := s.db.WithContext(ctx).Create(&record).Error; err == nil {
-		return claimFromRecord(record, false), nil
+		return deliveryClaim{AlreadyDelivered: false}, nil
 	}
 
 	var existing models.MailDeliveryRequest
@@ -80,19 +79,15 @@ func (s *GORMIdempotencyStore) Claim(
 		First(&existing).Error; err != nil {
 		return deliveryClaim{}, fmt.Errorf("load mail idempotency record: %w", err)
 	}
-	if existing.RequestHash != requestHash {
-		return deliveryClaim{}, ErrIdempotencyConflict
-	}
-	if existing.Status == statusAccepted {
-		return claimFromRecord(existing, true), nil
+	if existing.Status == statusDelivered {
+		return deliveryClaim{AlreadyDelivered: true}, nil
 	}
 
 	result := s.db.WithContext(ctx).
 		Model(&models.MailDeliveryRequest{}).
 		Where(
-			"idempotency_key_hash = ? AND request_hash = ? AND (status = ? OR (status = ? AND lease_until <= ?))",
+			"idempotency_key_hash = ? AND (status = ? OR (status = ? AND lease_until <= ?))",
 			keyHash,
-			requestHash,
 			statusRetryable,
 			statusPending,
 			now,
@@ -105,26 +100,28 @@ func (s *GORMIdempotencyStore) Claim(
 		return deliveryClaim{}, fmt.Errorf("reclaim mail idempotency record: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return deliveryClaim{}, ErrIdempotencyInProgress
+		return deliveryClaim{}, ErrDeliveryInProgress
 	}
-	return claimFromRecord(existing, false), nil
+	return deliveryClaim{AlreadyDelivered: false}, nil
 }
 
-func (s *GORMIdempotencyStore) MarkAccepted(ctx context.Context, keyHash, deliveryID string) error {
-	return s.updateStatus(ctx, keyHash, deliveryID, statusAccepted)
+// MarkDelivered 标记该事件已成功发信，后续重复投递直接幂等 ACK。
+func (s *GORMIdempotencyStore) MarkDelivered(ctx context.Context, eventID string) error {
+	return s.updateStatus(ctx, eventID, statusDelivered)
 }
 
-func (s *GORMIdempotencyStore) MarkRetryable(ctx context.Context, keyHash, deliveryID string) error {
-	return s.updateStatus(ctx, keyHash, deliveryID, statusRetryable)
+// MarkRetryable 标记本次发信失败且可由 Keryx 重试。
+func (s *GORMIdempotencyStore) MarkRetryable(ctx context.Context, eventID string) error {
+	return s.updateStatus(ctx, eventID, statusRetryable)
 }
 
-func (s *GORMIdempotencyStore) updateStatus(ctx context.Context, keyHash, deliveryID, status string) error {
+func (s *GORMIdempotencyStore) updateStatus(ctx context.Context, eventID, status string) error {
 	if s == nil || s.db == nil {
 		return errors.New("mail idempotency store is unavailable")
 	}
 	result := s.db.WithContext(ctx).
 		Model(&models.MailDeliveryRequest{}).
-		Where("idempotency_key_hash = ? AND delivery_id = ?", keyHash, deliveryID).
+		Where("idempotency_key_hash = ?", hashKey(eventID)).
 		Updates(map[string]any{"status": status, "lease_until": s.now().UTC()})
 	if result.Error != nil {
 		return fmt.Errorf("update mail idempotency status: %w", result.Error)
@@ -135,31 +132,14 @@ func (s *GORMIdempotencyStore) updateStatus(ctx context.Context, keyHash, delive
 	return nil
 }
 
-func claimFromRecord(record models.MailDeliveryRequest, replay bool) deliveryClaim {
-	return deliveryClaim{
-		DeliveryID: record.DeliveryID,
-		EventTime:  record.EventTime,
-		ExpiresAt:  record.ExpiresAt,
-		Replay:     replay,
-	}
-}
-
-func validateIdempotencyKey(key string) error {
-	if key == "" {
-		return fmt.Errorf("%w: Idempotency-Key is required", ErrInvalidRequest)
-	}
-	if len(key) > 200 || !utf8.ValidString(key) || strings.TrimSpace(key) != key {
-		return fmt.Errorf("%w: Idempotency-Key is invalid", ErrInvalidRequest)
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return fmt.Errorf("%w: Idempotency-Key must contain visible ASCII characters", ErrInvalidRequest)
-		}
-	}
-	return nil
-}
-
-func hashString(value string) string {
-	sum := sha256.Sum256([]byte(value))
+func hashKey(v string) string {
+	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:])
+}
+
+func truncateID(v string, maxLen int) string {
+	if len(v) <= maxLen {
+		return v
+	}
+	return v[:maxLen]
 }

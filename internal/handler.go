@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -17,20 +16,20 @@ import (
 	"github.com/heliantheons/aegis-go/guard"
 	reqr "github.com/heliantheons/aegis-go/guard/requirement"
 	"github.com/heliantheons/aegis-go/utilities/relation"
-	tokendef "github.com/heliantheons/aegis-go/utilities/token"
 	"github.com/heliantheons/chaos/internal/logquery"
 	"github.com/heliantheons/chaos/internal/mail"
 	"github.com/heliantheons/chaos/internal/models"
 	"github.com/heliantheons/chaos/internal/storage"
 	"github.com/heliantheons/chaos/internal/template"
+	cryptoutil "github.com/heliantheons/common/crypto"
+	commoneventing "github.com/heliantheons/common/eventing"
 )
 
 // Handler Chaos API Handler
 type Handler struct {
 	guard           *guard.Gin
 	audience        string
-	mailPublisher   mailEnqueuer
-	mailValidator   mailTemplateValidator
+	eventVerifier   cryptoutil.Verifier
 	mailService     mailEventConsumer
 	templateService *template.Service
 	storageService  *storage.Service
@@ -38,25 +37,16 @@ type Handler struct {
 	logger          *slog.Logger
 }
 
-type mailEnqueuer interface {
-	Enqueue(context.Context, string, mail.SendRequest) (string, error)
-}
-
-type mailTemplateValidator interface {
-	Validate(context.Context, string, map[string]any) error
-}
-
 type mailEventConsumer interface {
 	HandleEvent(context.Context, cloudevents.Event) error
 }
 
 // NewHandler 创建 Handler
-func NewHandler(g *guard.Gin, audience string, mailPublisher mailEnqueuer, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, logger *slog.Logger) *Handler {
+func NewHandler(g *guard.Gin, audience string, eventVerifier cryptoutil.Verifier, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, logger *slog.Logger) *Handler {
 	return &Handler{
 		guard:           g,
 		audience:        audience,
-		mailPublisher:   mailPublisher,
-		mailValidator:   templateSvc,
+		eventVerifier:   eventVerifier,
 		mailService:     mailSvc,
 		templateService: templateSvc,
 		storageService:  storageSvc,
@@ -65,9 +55,7 @@ func NewHandler(g *guard.Gin, audience string, mailPublisher mailEnqueuer, mailS
 	}
 }
 
-// ConsumeMailEvent receives deliveries from the Knative Trigger. The endpoint
-// intentionally has no HTTP authentication: event identity and payload are
-// authenticated by the Chaos-owned HMAC envelope before SMTP is touched.
+// ConsumeMailEvent receives Keryx-signed CloudEvents on POST /events/mail.
 func (h *Handler) ConsumeMailEvent(c *gin.Context) {
 	const maxCloudEventBytes = 96 * 1024
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxCloudEventBytes)
@@ -81,9 +69,14 @@ func (h *Handler) ConsumeMailEvent(c *gin.Context) {
 		h.logger.WarnContext(c.Request.Context(), "mail CloudEvent delivery failed",
 			"event_id", event.ID(),
 			"event_type", event.Type(),
+			"source", event.Source(),
 			"error", err,
 		)
-		// Knative retries every non-2xx response according to Trigger delivery.
+		if errors.Is(err, mail.ErrPermanentEvent) {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		// Keryx retries non-2xx responses with exponential backoff until DLQ.
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
@@ -149,162 +142,9 @@ func (h *Handler) StreamLogs(c *gin.Context) {
 	}, func() error {
 		return write("heartbeat", []byte(strconv.Quote(time.Now().UTC().Format(time.RFC3339))))
 	})
-	if err != nil && c.Request.Context().Err() == nil {
-		h.logger.WarnContext(c.Request.Context(), "stream application logs stopped", "error", err)
-		if writeErr := write("error", []byte(`{"message":"日志流已中断"}`)); writeErr != nil {
-			h.logger.DebugContext(c.Request.Context(), "write log stream error event failed", "error", writeErr)
-		}
-	}
-}
-
-// SendMail 发送邮件 POST /api/mail
-func (h *Handler) SendMail(c *gin.Context) {
-	var req mail.SendRequest
-	if err := decodeMailRequest(c, &req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"code":    "INVALID_MAIL_REQUEST",
-				"message": "邮件请求参数无效",
-			},
-		})
-		return
-	}
-	templateData, err := req.TemplateData()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": gin.H{
-				"code":    "INVALID_MAIL_REQUEST",
-				"message": "邮件请求参数无效",
-			},
-		})
-		return
-	}
-	if err := h.mailValidator.Validate(c.Request.Context(), req.TemplateID, templateData); err != nil {
-		writeMailTemplateError(c, err)
-		return
-	}
-
-	deliveryID, err := h.mailPublisher.Enqueue(c.Request.Context(), c.GetHeader("Idempotency-Key"), req)
-	if err != nil {
-		switch {
-		case errors.Is(err, mail.ErrInvalidRequest):
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error": gin.H{
-					"code":    "INVALID_MAIL_REQUEST",
-					"message": "邮件请求参数无效",
-				},
-			})
-			return
-		case errors.Is(err, mail.ErrIdempotencyConflict):
-			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"error": gin.H{
-					"code":    "IDEMPOTENCY_KEY_REUSED",
-					"message": "幂等键已用于不同的邮件请求",
-				},
-			})
-			return
-		case errors.Is(err, mail.ErrIdempotencyInProgress):
-			c.Header("Retry-After", "1")
-			c.JSON(http.StatusConflict, gin.H{
-				"error": gin.H{
-					"code":    "MAIL_REQUEST_IN_PROGRESS",
-					"message": "相同邮件请求正在处理中",
-				},
-			})
-			return
-		default:
-			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error": gin.H{
-					"code":    "MAIL_QUEUE_UNAVAILABLE",
-					"message": "邮件队列暂时不可用",
-				},
-			})
-			return
-		}
-	}
-
-	c.JSON(http.StatusAccepted, mail.SendResponse{OK: true, DeliveryID: deliveryID})
-}
-
-func writeMailTemplateError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, template.ErrNotFound):
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"code":    "MAIL_TEMPLATE_NOT_FOUND",
-				"message": "邮件模板不存在",
-			},
-		})
-	case errors.Is(err, template.ErrDisabled):
-		c.JSON(http.StatusConflict, gin.H{
-			"error": gin.H{
-				"code":    "MAIL_TEMPLATE_DISABLED",
-				"message": "邮件模板已禁用",
-			},
-		})
-	case errors.Is(err, template.ErrInvalid):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{
-			"error": gin.H{
-				"code":    "MAIL_TEMPLATE_INVALID",
-				"message": "邮件模板无效",
-			},
-		})
-	case errors.Is(err, template.ErrDataMismatch):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{
-			"error": gin.H{
-				"code":    "MAIL_TEMPLATE_DATA_MISMATCH",
-				"message": "邮件变量与模板不匹配",
-			},
-		})
-	default:
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error": gin.H{
-				"code":    "MAIL_TEMPLATE_UNAVAILABLE",
-				"message": "邮件模板暂时不可用",
-			},
-		})
-	}
-}
-
-// limitMailRequestBody bounds reads performed by the authentication middleware
-// as well as the JSON decoder in SendMail.
-func limitMailRequestBody(c *gin.Context) {
-	const maxMailRequestBytes = 64 * 1024
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxMailRequestBytes)
-	c.Next()
-}
-
-func decodeMailRequest(c *gin.Context, target *mail.SendRequest) error {
-	const maxMailRequestBytes = 64 * 1024
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxMailRequestBytes)
-	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return fmt.Errorf("unexpected trailing JSON value")
-		}
-		return err
-	}
-	return nil
-}
-
-func requireServiceAccess() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		accessToken := guard.AccessToken(c.Request.Context())
-		if accessToken == nil || accessToken.Type() != tokendef.TokenTypeSAT {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"error": gin.H{
-					"code":    "SERVICE_ACCESS_REQUIRED",
-					"message": "仅允许服务身份发送邮件",
-				},
-			})
-			return
-		}
-		c.Next()
+	if err != nil && !errors.Is(err, context.Canceled) {
+		h.logger.WarnContext(c.Request.Context(), "log stream interrupted", "error", err)
+		_ = write("error", []byte(`{"error":"日志流已中断"}`))
 	}
 }
 
@@ -312,7 +152,7 @@ func requireServiceAccess() gin.HandlerFunc {
 func (h *Handler) CreateTemplate(c *gin.Context) {
 	var req template.CreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("参数错误: %v", err)})
 		return
 	}
 
@@ -323,19 +163,6 @@ func (h *Handler) CreateTemplate(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, tpl)
-}
-
-// GetTemplate 获取模板 GET /api/templates/:id
-func (h *Handler) GetTemplate(c *gin.Context) {
-	templateID := c.Param("id")
-
-	tpl, err := h.templateService.Get(c.Request.Context(), templateID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, tpl)
 }
 
 // ListTemplates 列出模板 GET /api/templates
@@ -351,16 +178,31 @@ func (h *Handler) ListTemplates(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, templates)
+	c.JSON(http.StatusOK, gin.H{"items": templates})
+}
+
+// GetTemplate 获取模板详情 GET /api/templates/:id
+func (h *Handler) GetTemplate(c *gin.Context) {
+	templateID := c.Param("id")
+	tpl, err := h.templateService.Get(c.Request.Context(), templateID)
+	if err != nil {
+		if errors.Is(err, template.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "模板不存在"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, tpl)
 }
 
 // UpdateTemplate 更新模板 PATCH /api/templates/:id
 func (h *Handler) UpdateTemplate(c *gin.Context) {
 	templateID := c.Param("id")
-
 	var req template.UpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("参数错误: %v", err)})
 		return
 	}
 
@@ -369,13 +211,12 @@ func (h *Handler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "模板更新成功"})
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // DeleteTemplate 删除模板 DELETE /api/templates/:id
 func (h *Handler) DeleteTemplate(c *gin.Context) {
 	templateID := c.Param("id")
-
 	if err := h.templateService.Delete(c.Request.Context(), templateID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -428,10 +269,13 @@ func (h *Handler) PresignUpload(c *gin.Context) {
 // RegisterRoutes 注册路由
 func (h *Handler) RegisterRoutes(r gin.IRouter) {
 	svc := "service:" + h.audience
-	r.POST("/internal/events/mail-delivery", h.ConsumeMailEvent)
+
+	eventsGroup := r.Group("/events", commoneventing.VerifyGinMiddleware(h.eventVerifier, commoneventing.VerifyOptions{}))
+	{
+		eventsGroup.POST("/mail", h.ConsumeMailEvent)
+	}
 
 	api := r.Group("/api")
-	api.POST("/mail", limitMailRequestBody, h.guard.Require(), requireServiceAccess(), h.SendMail)
 	api.Use(h.guard.Require())
 	{
 		logs := api.Group("/logs")
@@ -469,7 +313,6 @@ func (h *Handler) StorageService() *storage.Service {
 // Re-export types for external use
 type (
 	EmailTemplate  = models.EmailTemplate
-	SendMailReq    = mail.SendRequest
 	TemplateCreate = template.CreateRequest
 	TemplateUpdate = template.UpdateRequest
 )

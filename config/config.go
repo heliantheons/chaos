@@ -10,8 +10,16 @@ import (
 	"gorm.io/gorm"
 
 	baseconfig "github.com/heliantheons/common/config"
+	cryptoutil "github.com/heliantheons/common/crypto"
 	pkgdb "github.com/heliantheons/common/database"
 	commonlog "github.com/heliantheons/common/log"
+)
+
+const (
+	// DefaultMailEventType 默认消费的邮箱验证码 Challenge 发起事件类型
+	DefaultMailEventType = "com.heliantheons.challenge.email-code.initiated"
+	// DefaultMailEventSource 默认信任的 Challenge 事件来源（Aegis SAT client_id）
+	DefaultMailEventSource = "aegis"
 )
 
 // Cfg 返回 Chaos 配置单例
@@ -26,20 +34,19 @@ func Validate() error {
 		"db.url", "aegis.audience", "aegis.issuer", "aegis.secret-key",
 		"smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from",
 		"r2.account-id", "r2.access-key-id", "r2.access-key-secret", "r2.bucket", "r2.domain",
-		"eventing.mail-event-type", "eventing.mail-event-source",
 		"loki.url", "loki.namespace",
 	} {
 		if strings.TrimSpace(Cfg().GetString(key)) == "" {
 			errs = append(errs, fmt.Errorf("必需配置 %s 未设置", key))
 		}
 	}
-	if strings.TrimSpace(GetEventingEndpoint()) == "" {
-		errs = append(errs, fmt.Errorf("必需配置 eventing.endpoint 未设置"))
-	}
 	if _, err := GetAegisSecretKeyBytes(); err != nil {
 		errs = append(errs, err)
 	}
-	if _, err := GetEventingClientSecretKeyBytes(); err != nil {
+	if _, err := GetEventingVerifyKeys(); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := GetEventingSealPrivateKeys(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -117,62 +124,48 @@ func GetSMTPFromName() string {
 	return name
 }
 
-// GetEventingEndpoint returns the eventing HTTP endpoint (falls back to legacy eventing.broker-url).
-func GetEventingEndpoint() string {
-	if ep := strings.TrimSpace(Cfg().GetString("eventing.endpoint")); ep != "" {
-		return ep
+// GetMailEventType 返回邮箱消费层订阅的 CloudEvent type。
+func GetMailEventType() string {
+	if typ := strings.TrimSpace(Cfg().GetString("eventing.mail-event-type")); typ != "" {
+		return typ
 	}
-	return strings.TrimSpace(Cfg().GetString("eventing.broker-url"))
+	return DefaultMailEventType
 }
 
-// GetMailEventType returns the CloudEvent type selected by the Knative Trigger.
-func GetMailEventType() string { return Cfg().GetString("eventing.mail-event-type") }
-
-// GetMailEventSource returns the trusted CloudEvent source for Chaos mail events.
-func GetMailEventSource() string { return Cfg().GetString("eventing.mail-event-source") }
-
-// GetEventingAegisEndpoint returns the Aegis API endpoint used to obtain SATs for Keryx.
-func GetEventingAegisEndpoint() string {
-	if ep := strings.TrimRight(strings.TrimSpace(Cfg().GetString("eventing.aegis-endpoint")), "/"); ep != "" {
-		return ep
+// GetMailEventSource 返回邮箱消费层信任的 CloudEvent source（对应发布方 SAT client_id）。
+func GetMailEventSource() string {
+	if src := strings.TrimSpace(Cfg().GetString("eventing.mail-event-source")); src != "" {
+		return src
 	}
-	return GetAegisIssuer()
+	return DefaultMailEventSource
 }
 
-// GetEventingAudience returns the target audience for Keryx SAT requests.
-func GetEventingAudience() string {
-	if aud := strings.TrimSpace(Cfg().GetString("eventing.audience")); aud != "" {
-		return aud
+// GetEventingVerifyKeys 解析 Keryx 出站签名验签公钥集合（格式 kid1:pub1,kid2:pub2）。
+// 对应 config key: eventing.verify-keys / 环境变量: CHAOS_EVENTING_VERIFY_KEYS。
+func GetEventingVerifyKeys() (*cryptoutil.Ed25519Verifier, error) {
+	spec := strings.TrimSpace(Cfg().GetString("eventing.verify-keys"))
+	if spec == "" {
+		return nil, errors.New("必需配置 eventing.verify-keys 未设置")
 	}
-	return "keryx"
-}
-
-// GetEventingClientID returns the Hermes application client_id used to authenticate to Aegis.
-func GetEventingClientID() string {
-	if id := strings.TrimSpace(Cfg().GetString("eventing.client-id")); id != "" {
-		return id
-	}
-	return "chaos"
-}
-
-// GetEventingClientSecretKeyBytes decodes the optional 48-byte Hermes application seed for Chaos.
-// Returns nil, nil when eventing.client-secret-key is unset.
-func GetEventingClientSecretKeyBytes() ([]byte, error) {
-	secret := strings.TrimSpace(Cfg().GetString("eventing.client-secret-key"))
-	if secret == "" {
-		return nil, nil
-	}
-	seed, err := base64.RawURLEncoding.DecodeString(secret)
+	verifier, err := cryptoutil.NewEd25519VerifierFromSpec(spec)
 	if err != nil {
-		seed, err = base64.StdEncoding.DecodeString(secret)
-		if err != nil {
-			return nil, fmt.Errorf("解码 chaos eventing.client-secret-key 失败: %w", err)
-		}
+		return nil, fmt.Errorf("解析 eventing.verify-keys 失败: %w", err)
 	}
-	if len(seed) != 48 {
-		return nil, fmt.Errorf("chaos eventing.client-secret-key 长度错误: 期望 48 字节 seed, 实际 %d 字节", len(seed))
+	return verifier, nil
+}
+
+// GetEventingSealPrivateKeys 解析用于解封邮箱验证码载荷的 X25519 私钥集合（格式 kid1:priv1,kid2:priv2）。
+// 对应 config key: eventing.seal-private-keys / 环境变量: CHAOS_EVENTING_SEAL_PRIVATE_KEYS。
+func GetEventingSealPrivateKeys() (*cryptoutil.X25519Opener, error) {
+	spec := strings.TrimSpace(Cfg().GetString("eventing.seal-private-keys"))
+	if spec == "" {
+		return nil, errors.New("必需配置 eventing.seal-private-keys 未设置")
 	}
-	return seed, nil
+	opener, err := cryptoutil.NewX25519OpenerFromSpec(spec)
+	if err != nil {
+		return nil, fmt.Errorf("解析 eventing.seal-private-keys 失败: %w", err)
+	}
+	return opener, nil
 }
 
 // GetLokiURL returns the cluster-internal Loki gateway used by the controlled
