@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	baseconfig "github.com/heliantheons/common/config"
-	cryptoutil "github.com/heliantheons/common/crypto"
+	"github.com/heliantheons/common/crypto/asymmetric"
 	pkgdb "github.com/heliantheons/common/database"
 	commonlog "github.com/heliantheons/common/log"
 )
@@ -144,12 +144,12 @@ func GetMailEventSource() string {
 
 // GetEventingVerifyKeys 解析 Keryx 出站签名验签公钥集合（格式 kid1:pub1,kid2:pub2）。
 // 对应 config key: eventing.verify-keys / 环境变量: CHAOS_EVENTING_VERIFY_KEYS。
-func GetEventingVerifyKeys() (*cryptoutil.Ed25519Verifier, error) {
+func GetEventingVerifyKeys() (*asymmetric.Ed25519Verifier, error) {
 	spec := strings.TrimSpace(Cfg().GetString("eventing.verify-keys"))
 	if spec == "" {
 		return nil, errors.New("必需配置 eventing.verify-keys 未设置")
 	}
-	verifier, err := cryptoutil.NewEd25519VerifierFromSpec(spec)
+	verifier, err := asymmetric.NewEd25519VerifierFromSpec(spec)
 	if err != nil {
 		return nil, fmt.Errorf("解析 eventing.verify-keys 失败: %w", err)
 	}
@@ -158,12 +158,12 @@ func GetEventingVerifyKeys() (*cryptoutil.Ed25519Verifier, error) {
 
 // GetEventingSealPrivateKeys 解析用于解封邮箱验证码信封的 HPKE X25519 私钥集合（格式 kid1:priv1,kid2:priv2）。
 // 对应 config key: eventing.seal-private-keys / 环境变量: CHAOS_EVENTING_SEAL_PRIVATE_KEYS。
-func GetEventingSealPrivateKeys() (*cryptoutil.HPKEOpener, error) {
+func GetEventingSealPrivateKeys() (*asymmetric.HPKEOpener, error) {
 	spec := strings.TrimSpace(Cfg().GetString("eventing.seal-private-keys"))
 	if spec == "" {
 		return nil, errors.New("必需配置 eventing.seal-private-keys 未设置")
 	}
-	opener, err := cryptoutil.NewHPKEOpenerFromSpec(hpke.DHKEM(ecdh.X25519()), spec)
+	opener, err := asymmetric.NewHPKEOpenerFromSpec(hpke.DHKEM(ecdh.X25519()), spec)
 	if err != nil {
 		return nil, fmt.Errorf("解析 eventing.seal-private-keys 失败: %w", err)
 	}

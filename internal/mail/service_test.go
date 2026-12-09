@@ -11,7 +11,7 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	cryptoutil "github.com/heliantheons/common/crypto"
+	"github.com/heliantheons/common/crypto/asymmetric"
 	commoneventing "github.com/heliantheons/common/eventing"
 	pkgmail "github.com/heliantheons/common/mail"
 )
@@ -71,7 +71,7 @@ func (*memIdempotencyStore) MarkRetryable(context.Context, string) error { retur
 
 func TestHandleEventUnsealsDeliversAndDeduplicates(t *testing.T) {
 	kem := hpke.DHKEM(ecdh.X25519())
-	pub, priv, err := cryptoutil.GenerateHPKEKeyPair(kem)
+	pub, priv, err := asymmetric.GenerateHPKEKeyPair(kem)
 	if err != nil {
 		t.Fatalf("GenerateHPKEKeyPair() error = %v", err)
 	}
@@ -79,11 +79,11 @@ func TestHandleEventUnsealsDeliversAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("priv.Bytes() error = %v", err)
 	}
-	sealer, err := cryptoutil.NewHPKESealer("mail-2026-01", pub)
+	sealer, err := asymmetric.NewHPKESealer("mail-2026-01", pub)
 	if err != nil {
 		t.Fatalf("NewHPKESealer() error = %v", err)
 	}
-	opener, err := cryptoutil.NewHPKEOpenerFromSpec(kem, "mail-2026-01:"+cryptoutil.EncodeKey(privRaw))
+	opener, err := asymmetric.NewHPKEOpenerFromSpec(kem, "mail-2026-01:"+asymmetric.EncodeKey(privRaw))
 	if err != nil {
 		t.Fatalf("NewHPKEOpenerFromSpec() error = %v", err)
 	}

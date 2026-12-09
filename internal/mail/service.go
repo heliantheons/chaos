@@ -13,7 +13,7 @@ import (
 
 	"github.com/heliantheons/chaos/config"
 	"github.com/heliantheons/chaos/internal/template"
-	cryptoutil "github.com/heliantheons/common/crypto"
+	"github.com/heliantheons/common/crypto/asymmetric"
 	commoneventing "github.com/heliantheons/common/eventing"
 	pkgmail "github.com/heliantheons/common/mail"
 )
@@ -30,7 +30,7 @@ type challengeInitiatedData struct {
 	Channel       string               `json:"channel"`
 	ExpiresAt     *time.Time           `json:"expires_at,omitempty"`
 	OccurredAt    time.Time            `json:"occurred_at"`
-	SealedPayload *cryptoutil.Envelope `json:"sealed_payload,omitempty"`
+	SealedPayload *asymmetric.Envelope `json:"sealed_payload,omitempty"`
 }
 
 type sealedOTPDelivery struct {
@@ -52,7 +52,7 @@ type templateRenderer interface {
 type Service struct {
 	client          smtpSender
 	templateService templateRenderer
-	opener          cryptoutil.Opener
+	opener          asymmetric.Opener
 	store           idempotencyStore
 	logger          *slog.Logger
 	from            string
@@ -63,7 +63,7 @@ type Service struct {
 }
 
 // NewService creates the Chaos mail consumer service.
-func NewService(templateService *template.Service, opener cryptoutil.Opener, store idempotencyStore, eventType, eventSource string, logger *slog.Logger) (*Service, error) {
+func NewService(templateService *template.Service, opener asymmetric.Opener, store idempotencyStore, eventType, eventSource string, logger *slog.Logger) (*Service, error) {
 	if templateService == nil || opener == nil || store == nil || logger == nil {
 		return nil, fmt.Errorf("mail: template service, opener, idempotency store, and logger are required")
 	}

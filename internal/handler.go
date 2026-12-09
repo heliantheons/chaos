@@ -21,7 +21,7 @@ import (
 	"github.com/heliantheons/chaos/internal/models"
 	"github.com/heliantheons/chaos/internal/storage"
 	"github.com/heliantheons/chaos/internal/template"
-	cryptoutil "github.com/heliantheons/common/crypto"
+	"github.com/heliantheons/common/crypto/asymmetric"
 	commoneventing "github.com/heliantheons/common/eventing"
 )
 
@@ -29,7 +29,7 @@ import (
 type Handler struct {
 	guard           *guard.Gin
 	audience        string
-	eventVerifier   cryptoutil.Verifier
+	eventVerifier   asymmetric.Verifier
 	mailService     mailEventConsumer
 	templateService *template.Service
 	storageService  *storage.Service
@@ -42,7 +42,7 @@ type mailEventConsumer interface {
 }
 
 // NewHandler 创建 Handler
-func NewHandler(g *guard.Gin, audience string, eventVerifier cryptoutil.Verifier, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, logger *slog.Logger) *Handler {
+func NewHandler(g *guard.Gin, audience string, eventVerifier asymmetric.Verifier, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, logger *slog.Logger) *Handler {
 	return &Handler{
 		guard:           g,
 		audience:        audience,
