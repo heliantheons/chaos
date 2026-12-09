@@ -12,7 +12,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/heliantheons/aegis-go/guard v0.0.4
 	github.com/heliantheons/aegis-go/utilities v0.0.4
-	github.com/heliantheons/common v0.0.8
+	github.com/heliantheons/common v0.0.9
+	github.com/heliantheons/common/crypto/asymmetric v0.1.0
 	github.com/prometheus/client_golang v1.24.1
 	gorm.io/gorm v1.30.0
 )

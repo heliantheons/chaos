@@ -13,7 +13,7 @@ import (
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/gin-gonic/gin"
 
-	cryptoutil "github.com/heliantheons/common/crypto"
+	"github.com/heliantheons/common/crypto/asymmetric"
 	commoneventing "github.com/heliantheons/common/eventing"
 )
 
@@ -29,15 +29,15 @@ func (c *recordingMailEventConsumer) HandleEvent(_ context.Context, event cloude
 func TestMailEventEndpointRequiresValidKeryxSignature(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	pub, priv, err := cryptoutil.GenerateEd25519KeyPair()
+	pub, priv, err := asymmetric.GenerateEd25519KeyPair()
 	if err != nil {
 		t.Fatalf("GenerateEd25519KeyPair() error = %v", err)
 	}
-	signer, err := cryptoutil.NewEd25519Signer("keryx-2026-01", priv)
+	signer, err := asymmetric.NewEd25519Signer("keryx-2026-01", priv)
 	if err != nil {
 		t.Fatalf("NewEd25519Signer() error = %v", err)
 	}
-	verifier, err := cryptoutil.NewEd25519VerifierFromSpec("keryx-2026-01:" + cryptoutil.EncodeKey(pub))
+	verifier, err := asymmetric.NewEd25519VerifierFromSpec("keryx-2026-01:" + asymmetric.EncodeKey(pub))
 	if err != nil {
 		t.Fatalf("NewEd25519VerifierFromSpec() error = %v", err)
 	}
