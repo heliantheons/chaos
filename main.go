@@ -136,7 +136,7 @@ func initTokenManager() error {
 	if err != nil {
 		return fmt.Errorf("initialize Chaos token manager: %w", err)
 	}
-	if err := guard.NewServiceTokenManager(chaosconfig.GetAegisIssuer(), chaosconfig.GetAegisAudience(), seed); err != nil {
+	if err := guard.NewServiceTokenManager(chaosconfig.GetAegisEndpoint(), chaosconfig.GetAegisAudience(), seed); err != nil {
 		return fmt.Errorf("initialize Chaos token manager: %w", err)
 	}
 	return nil
