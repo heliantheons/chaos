@@ -610,26 +610,7 @@ func (s *Service) executeOnce(
 	if err != nil {
 		return false, fmt.Errorf("%w: 读取 r-nacos 响应失败: %w", ErrUpstream, err)
 	}
-
-	var envelope rnacosAPIResult
-	if err := json.Unmarshal(rawBody, &envelope); err != nil {
-		return false, fmt.Errorf("%w: 解析 r-nacos 响应失败: %w", ErrUpstream, err)
-	}
-	if !envelope.Success {
-		if envelope.Code == "NO_LOGIN" {
-			return true, fmt.Errorf("%w: r-nacos 会话已失效", ErrUpstream)
-		}
-		return false, &rnacosAPIError{
-			Code:    envelope.Code,
-			Message: envelope.Message,
-		}
-	}
-	if out != nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
-		if err := json.Unmarshal(envelope.Data, out); err != nil {
-			return false, fmt.Errorf("%w: 解析 r-nacos 数据载荷失败: %w", ErrUpstream, err)
-		}
-	}
-	return false, nil
+	return decodeAPIResult(rawBody, out)
 }
 
 func (s *Service) getToken(ctx context.Context) (string, uint64, error) {
@@ -721,6 +702,28 @@ func (s *Service) audit(ctx context.Context, action string, attrs ...any) {
 	fields = append(fields, "action", action, "actor_open_id", guard.OpenID(ctx))
 	fields = append(fields, attrs...)
 	s.logger.InfoContext(ctx, "config center audit", fields...)
+}
+
+func decodeAPIResult(rawBody []byte, out any) (bool, error) {
+	var envelope rnacosAPIResult
+	if err := json.Unmarshal(rawBody, &envelope); err != nil {
+		return false, fmt.Errorf("%w: 解析 r-nacos 响应失败: %w", ErrUpstream, err)
+	}
+	if !envelope.Success {
+		if envelope.Code == "NO_LOGIN" {
+			return true, fmt.Errorf("%w: r-nacos 会话已失效", ErrUpstream)
+		}
+		return false, &rnacosAPIError{
+			Code:    envelope.Code,
+			Message: envelope.Message,
+		}
+	}
+	if out != nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+		if err := json.Unmarshal(envelope.Data, out); err != nil {
+			return false, fmt.Errorf("%w: 解析 r-nacos 数据载荷失败: %w", ErrUpstream, err)
+		}
+	}
+	return false, nil
 }
 
 func contentMD5(content string) string {

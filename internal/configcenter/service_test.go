@@ -107,7 +107,7 @@ func (f *fakeRNacos) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	count := f.loginCount.Add(1)
-	token := "tok-" + string(rune('a'+count))
+	token := "tok-" + string('a'+count)
 	f.mu.Lock()
 	f.activeToken = token
 	f.mu.Unlock()
