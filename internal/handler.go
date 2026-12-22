@@ -16,6 +16,7 @@ import (
 	"github.com/heliantheons/aegis-go/guard"
 	reqr "github.com/heliantheons/aegis-go/guard/requirement"
 	"github.com/heliantheons/aegis-go/utilities/relation"
+	"github.com/heliantheons/chaos/internal/configcenter"
 	"github.com/heliantheons/chaos/internal/logquery"
 	"github.com/heliantheons/chaos/internal/mail"
 	"github.com/heliantheons/chaos/internal/models"
@@ -34,6 +35,7 @@ type Handler struct {
 	templateService *template.Service
 	storageService  *storage.Service
 	logService      *logquery.Service
+	configCenter    *configcenter.Service
 	logger          *slog.Logger
 }
 
@@ -42,7 +44,7 @@ type mailEventConsumer interface {
 }
 
 // NewHandler 创建 Handler
-func NewHandler(g *guard.Gin, audience string, eventVerifier asymmetric.Verifier, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, logger *slog.Logger) *Handler {
+func NewHandler(g *guard.Gin, audience string, eventVerifier asymmetric.Verifier, mailSvc *mail.Service, templateSvc *template.Service, storageSvc *storage.Service, logSvc *logquery.Service, configCenterSvc *configcenter.Service, logger *slog.Logger) *Handler {
 	return &Handler{
 		guard:           g,
 		audience:        audience,
@@ -51,6 +53,7 @@ func NewHandler(g *guard.Gin, audience string, eventVerifier asymmetric.Verifier
 		templateService: templateSvc,
 		storageService:  storageSvc,
 		logService:      logSvc,
+		configCenter:    configCenterSvc,
 		logger:          logger,
 	}
 }
@@ -286,6 +289,8 @@ func (h *Handler) RegisterRoutes(r gin.IRouter) {
 			logs.GET("", h.QueryLogs)
 			logs.GET("/stream", h.StreamLogs)
 		}
+
+		h.registerConfigCenterRoutes(api, svc)
 
 		templates := api.Group("/templates")
 		templates.Use(h.guard.Require(reqr.Relation(relation.Qualify("admin", svc))))

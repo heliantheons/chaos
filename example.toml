@@ -41,6 +41,15 @@ seal-private-keys = ""
 url = "http://loki-gateway.observability.svc.cluster.local"
 namespace = "heliantheon-system"
 
+[rnacos]
+# 集群内 r-nacos Console API 地址（可选；留空则禁用配置中心管理接口）
+# 例如: http://rnacos.rnacos.svc.cluster.local:10848
+url = ""
+# 对应环境变量 CHAOS_RNACOS_USERNAME / CHAOS_RNACOS_PASSWORD
+username = ""
+password = ""
+timeout = 10
+
 [r2]
 account-id = ""
 access-key-id = ""

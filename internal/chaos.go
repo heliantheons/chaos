@@ -10,6 +10,7 @@ import (
 
 	"github.com/heliantheons/aegis-go/guard"
 	"github.com/heliantheons/chaos/config"
+	"github.com/heliantheons/chaos/internal/configcenter"
 	"github.com/heliantheons/chaos/internal/logquery"
 	"github.com/heliantheons/chaos/internal/mail"
 	"github.com/heliantheons/chaos/internal/models"
@@ -25,6 +26,7 @@ type Chaos struct {
 	templateService *template.Service
 	storageService  *storage.Service
 	logService      *logquery.Service
+	configCenter    *configcenter.Service
 }
 
 // New 创建 Chaos 实例
@@ -82,13 +84,27 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 		return nil, fmt.Errorf("创建日志查询服务失败: %w", err)
 	}
 
+	var configCenterSvc *configcenter.Service
+	if rnacosURL := config.GetRNacosURL(); rnacosURL != "" {
+		configCenterSvc, err = configcenter.New(configcenter.Config{
+			Endpoint: rnacosURL,
+			Username: config.GetRNacosUsername(),
+			Password: config.GetRNacosPassword(),
+			Timeout:  config.GetRNacosTimeout(),
+		}, logger, metrics)
+		if err != nil {
+			mailSvc.Close()
+			return nil, fmt.Errorf("创建配置中心服务失败: %w", err)
+		}
+	}
+
 	aud := config.GetAegisAudience()
 	g, err := guard.NewGin(aud)
 	if err != nil {
 		mailSvc.Close()
 		return nil, fmt.Errorf("创建鉴权中间件失败: %w", err)
 	}
-	handler := NewHandler(g, aud, eventVerifier, mailSvc, templateSvc, storageSvc, logSvc, logger)
+	handler := NewHandler(g, aud, eventVerifier, mailSvc, templateSvc, storageSvc, logSvc, configCenterSvc, logger)
 
 	return &Chaos{
 		handler:         handler,
@@ -96,6 +112,7 @@ func New(_ context.Context, db *gorm.DB, logger *slog.Logger, metrics *metric.Re
 		templateService: templateSvc,
 		storageService:  storageSvc,
 		logService:      logSvc,
+		configCenter:    configCenterSvc,
 	}, nil
 }
 

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -49,6 +51,9 @@ func Validate() error {
 		errs = append(errs, err)
 	}
 	if _, err := GetEventingSealPrivateKeys(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := validateRNacos(); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -178,6 +183,27 @@ func GetLokiURL() string { return Cfg().GetString("loki.url") }
 // controlled Chaos log-query proxy.
 func GetLokiNamespace() string { return Cfg().GetString("loki.namespace") }
 
+// GetRNacosURL returns the cluster-internal r-nacos Console API base URL.
+// When empty, Chaos disables the config-center management module.
+func GetRNacosURL() string {
+	return strings.TrimRight(strings.TrimSpace(Cfg().GetString("rnacos.url")), "/")
+}
+
+// GetRNacosUsername returns the service account username used by Chaos to authenticate to r-nacos.
+func GetRNacosUsername() string { return strings.TrimSpace(Cfg().GetString("rnacos.username")) }
+
+// GetRNacosPassword returns the service account password used by Chaos to authenticate to r-nacos.
+func GetRNacosPassword() string { return Cfg().GetString("rnacos.password") }
+
+// GetRNacosTimeout returns the HTTP timeout for upstream r-nacos requests.
+func GetRNacosTimeout() time.Duration {
+	seconds := Cfg().GetInt("rnacos.timeout")
+	if seconds < 2 || seconds > 60 {
+		return 10 * time.Second
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // GetCloudflareR2AccessKeyID 获取 R2 Access Key ID
 func GetCloudflareR2AccessKeyID() string {
 	return Cfg().GetString("r2.access-key-id")
@@ -216,4 +242,23 @@ func InitDB(logger *slog.Logger) (*gorm.DB, error) {
 	}
 	logger.Info("数据库连接成功", "database", "chaos")
 	return db, nil
+}
+
+func validateRNacos() error {
+	rawURL := strings.TrimSpace(GetRNacosURL())
+	if rawURL == "" {
+		return nil
+	}
+	var errs []error
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		errs = append(errs, fmt.Errorf("配置 rnacos.url 无效"))
+	}
+	if strings.TrimSpace(GetRNacosUsername()) == "" {
+		errs = append(errs, fmt.Errorf("配置 rnacos.url 后必须设置 rnacos.username"))
+	}
+	if GetRNacosPassword() == "" {
+		errs = append(errs, fmt.Errorf("配置 rnacos.url 后必须设置 rnacos.password"))
+	}
+	return errors.Join(errs...)
 }
