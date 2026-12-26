@@ -19,21 +19,38 @@ import (
 	"github.com/heliantheons/common/config"
 	commonlog "github.com/heliantheons/common/log"
 	"github.com/heliantheons/common/metric"
+	commonnacos "github.com/heliantheons/common/nacos"
 	"github.com/heliantheons/common/observability"
 )
 
 func main() {
 	config.LoadChaos()
+	var levelVar slog.LevelVar
 	logger, err := commonlog.New(commonlog.Config{
 		Service:     "chaos",
 		Version:     config.GetAppVersion(),
 		Environment: chaosconfig.Cfg().GetString("app.environment"),
 		Level:       config.GetLogLevel(),
+		LevelVar:    &levelVar,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	chaosconfig.Cfg().OnChange(func(changes []config.Change) {
+		for _, change := range changes {
+			if change.Key != "log.level" {
+				continue
+			}
+			nextLevel, parseErr := commonlog.ParseLevel(config.GetLogLevel())
+			if parseErr != nil {
+				logger.Warn("ignore invalid dynamic log.level", "error", parseErr)
+				continue
+			}
+			levelVar.Set(nextLevel)
+			logger.Info("log level updated dynamically", "level", nextLevel.String())
+		}
+	})
 	shutdownTracing, err := observability.Init(context.Background(), observability.Config{
 		ServiceName:    "chaos",
 		ServiceVersion: config.GetAppVersion(),
@@ -50,6 +67,23 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	defer cancelWorkers()
+
+	if nacosCfg, enabled := chaosconfig.GetNacosConfig(); enabled {
+		nacosClient, err := commonnacos.New(nacosCfg, logger)
+		if err != nil {
+			return fmt.Errorf("initialize Nacos config client: %w", err)
+		}
+		defer nacosClient.Close()
+		if err := nacosClient.Bind(workerCtx, func(format string, content []byte) error {
+			_, applyErr := chaosconfig.Cfg().ApplyOverlay(format, content)
+			return applyErr
+		}); err != nil {
+			logger.Warn("initial Nacos config sync degraded, continuing with local config", "error", err)
+		}
+	}
+
 	if err := chaosconfig.Validate(); err != nil {
 		return fmt.Errorf("validate Chaos configuration: %w", err)
 	}
@@ -69,8 +103,6 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("initialize metrics: %w", err)
 	}
 
-	workerCtx, cancelWorkers := context.WithCancel(context.Background())
-	defer cancelWorkers()
 	app, err := chaos.New(workerCtx, db, logger, metrics)
 	if err != nil {
 		return fmt.Errorf("initialize Chaos: %w", err)

@@ -17,6 +17,7 @@ import (
 	"github.com/heliantheons/common/crypto/asymmetric"
 	pkgdb "github.com/heliantheons/common/database"
 	commonlog "github.com/heliantheons/common/log"
+	commonnacos "github.com/heliantheons/common/nacos"
 )
 
 const (
@@ -202,6 +203,40 @@ func GetRNacosTimeout() time.Duration {
 		return 10 * time.Second
 	}
 	return time.Duration(seconds) * time.Second
+}
+
+// GetNacosConfig returns the official Nacos Go SDK v2 configuration used by Chaos
+// to pull and live-watch its own runtime configuration from cluster r-nacos.
+// Returns enabled=false when nacos.server-addr is empty.
+func GetNacosConfig() (commonnacos.Config, bool) {
+	serverAddr := strings.TrimSpace(Cfg().GetString("nacos.server-addr"))
+	if serverAddr == "" {
+		return commonnacos.Config{}, false
+	}
+	dataID := strings.TrimSpace(Cfg().GetString("nacos.data-id"))
+	if dataID == "" {
+		dataID = "chaos.toml"
+	}
+	timeout := Cfg().GetDuration("nacos.timeout")
+	if timeout <= 0 {
+		timeout = commonnacos.DefaultTimeout
+	}
+	var grpcPort uint64
+	if rawPort := Cfg().GetInt("nacos.grpc-port"); rawPort > 0 && rawPort <= 65535 {
+		grpcPort = uint64(rawPort)
+	}
+	return commonnacos.Config{
+		ServerAddr:  serverAddr,
+		GRPCPort:    grpcPort,
+		NamespaceID: Cfg().GetString("nacos.namespace"),
+		Group:       Cfg().GetString("nacos.group"),
+		DataID:      dataID,
+		Format:      Cfg().GetString("nacos.format"),
+		Username:    Cfg().GetString("nacos.username"),
+		Password:    Cfg().GetString("nacos.password"),
+		Timeout:     timeout,
+		LogLevel:    Cfg().GetString("nacos.log-level"),
+	}, true
 }
 
 // GetCloudflareR2AccessKeyID 获取 R2 Access Key ID
